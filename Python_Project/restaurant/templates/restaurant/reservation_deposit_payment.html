@@ -1,0 +1,120 @@
+{% extends 'base.html' %}
+
+{% block title %}Pay Deposit | Urban Spark{% endblock %}
+
+{% block content %}
+
+{# ====== RESERVATION DEPOSIT PAYMENT PAGE ====== #}
+{# charges the $10 deposit required to confirm a reservation #}
+{# uses the same Stripe Elements flow as the order payment page #}
+<div class="auth-box">
+    <h2>Secure Your Reservation</h2>
+
+    {# reservation summary so the customer knows what they are paying for #}
+    <div class="order-totals-box" style="margin-bottom:1.5rem;">
+        <p>
+            <span>Restaurant</span>
+            <span>{{ reservation.restaurant.name }}</span>
+        </p>
+        <p>
+            <span>Date and Time</span>
+            <span>{{ reservation.reservation_datetime|date:"N j, Y" }} at {{ reservation.reservation_datetime|time:"g:i A" }}</span>
+        </p>
+        <p>
+            <span>Table</span>
+            <span>{{ reservation.table.label }}</span>
+        </p>
+        <p>
+            <span>Party Size</span>
+            <span>{{ reservation.party_size }}</span>
+        </p>
+        <p style="border-top:2px solid var(--border-mid); padding-top:0.5rem; margin-top:0.25rem; font-weight:600;">
+            <span>Deposit Amount</span>
+            <span style="color:var(--burnt-orange);">$10.00</span>
+        </p>
+    </div>
+
+    {# Stripe card element mounts here #}
+    <div id="card-element" style="padding:0.6rem 0.75rem; border:1px solid var(--border-mid); border-radius:var(--radius-sm); background:var(--cream); margin-bottom:1rem;"></div>
+
+    {# Stripe validation errors appear here #}
+    <div id="card-errors" style="color:#8B2A1A; font-size:0.85rem; margin-bottom:0.75rem;"></div>
+
+    <button id="pay-btn" class="auth-button">Pay $10.00 Deposit</button>
+
+    {# loading state shown while Stripe is processing #}
+    <p id="pay-processing" style="display:none; text-align:center; font-size:0.9rem; color:#888; margin-top:0.75rem;">
+        Processing payment...
+    </p>
+
+    <div style="text-align:center; margin-top:1rem; font-size:0.9rem;">
+        <a href="{% url 'reservation_list' %}">Cancel and go back</a>
+    </div>
+</div>
+
+{# Stripe JS must load before our script #}
+<script src="https://js.stripe.com/v3/"></script>
+
+<script>
+    const stripe = Stripe('{{ stripe_publishable_key }}');
+    const elements = stripe.elements();
+
+    // mount Stripe card input element into the div above
+    const cardElement = elements.create('card', {
+        style: {
+            base: {
+                fontFamily: '"Lora", serif',
+                fontSize: '16px',
+                color: '#2C2A22',
+                '::placeholder': { color: '#aaa' }
+            }
+        }
+    });
+    cardElement.mount('#card-element');
+
+    // show Stripe validation errors in real time as the customer types
+    cardElement.addEventListener('change', function(event) {
+        const display = document.getElementById('card-errors');
+        display.textContent = event.error ? event.error.message : '';
+    });
+
+    document.getElementById('pay-btn').addEventListener('click', async function() {
+        const btn = this;
+        const processing = document.getElementById('pay-processing');
+        btn.disabled = true;
+        btn.textContent = 'Processing...';
+        processing.style.display = 'block';
+
+        // request a PaymentIntent client secret from Django
+        const intentResponse = await fetch('{% url "reservation_create_deposit_intent" pk=reservation.pk %}', {
+            method: 'POST',
+            headers: { 'X-CSRFToken': '{{ csrf_token }}', 'Content-Type': 'application/json' }
+        });
+        const intentData = await intentResponse.json();
+
+        if (intentData.error) {
+            document.getElementById('card-errors').textContent = intentData.error;
+            btn.disabled = false;
+            btn.textContent = 'Pay $10.00 Deposit';
+            processing.style.display = 'none';
+            return;
+        }
+
+        // confirm the payment with Stripe using the client secret and card details
+        const { paymentIntent, error } = await stripe.confirmCardPayment(intentData.clientSecret, {
+            payment_method: { card: cardElement }
+        });
+
+        if (error) {
+            document.getElementById('card-errors').textContent = error.message;
+            btn.disabled = false;
+            btn.textContent = 'Pay $10.00 Deposit';
+            processing.style.display = 'none';
+        } else if (paymentIntent.status === 'succeeded') {
+            // redirect to success view which confirms the reservation
+            window.location.href = '{% url "reservation_deposit_success" pk=reservation.pk %}?payment_intent=' + paymentIntent.id;
+        }
+    });
+</script>
+
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+
+{% block title %}Home | Urban Spark{% endblock %}
+
+{% block body_class %}page-home{% endblock %}
+
+{% block content %}
+
+<main> {# Adding main as this is the homepage of my web-app #}
+    <section class="start-box">
+        <div class="hero-bolt-wrapper">
+            <div class="hero-bolt-icon">⚡</div>
+            <div class="hero-illustration">
+                <div class="hero-bolt-line"></div>
+                <div class="hero-bolt-line"></div>
+                <div class="hero-bolt-line"></div>
+                <div class="hero-bolt-line"></div>
+                <div class="hero-bolt-line"></div>
+                <div class="hero-bolt-line"></div> 
+                <div class="hero-glow"></div>
+            </div>
+        </div>
+  
+        <h2>Welcome to Urban Spark{% if request.user.is_authenticated %}, {{ request.user.first_name }}{% endif %}!</h2>
+        <p>Discover, explore, and taste our delicious recipes. We want to electrify your tastebuds!</p>
+
+        <div class="hero-actions">
+            <a href="{% url 'menu_item_list' %}" class="hero-btn-primary">Place an Order</a>
+            <a href="{% url 'reservation_create' %}" class="hero-btn-ghost">Book a Table</a>
+        </div>
+    </section>
+</main>
+
+{# ====== CLEAR DISMISSED NOTES ON LOGOUT ====== #}
+{# runs when a user lands here after logging out, so notes reappear fresh on next login #}
+{% if not user.is_authenticated %}
+<script>
+    Object.keys(localStorage).forEach(function(key) {
+        if (key.startsWith('dismissed_note_')) {
+            localStorage.removeItem(key);
+        }
+    });
+</script>
+{% endif %}
+
+{% endblock %}

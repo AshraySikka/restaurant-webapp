@@ -1,0 +1,463 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <title>{% block title %} Urban Spark {% endblock %}</title>
+        <meta name="description" content="">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        {# ====== ANIMATION CONTROL ====== #}
+        <script>
+            (function () {
+                var currentPath = window.location.pathname;
+                var lastPath = sessionStorage.getItem('lastPath');
+                var samePage = (currentPath === lastPath);
+
+                if (samePage) {
+                    document.documentElement.classList.add('no-entrance');
+                }
+
+                if (localStorage.getItem('charSeen')) {
+                    document.documentElement.classList.add('no-footer-char');
+                } else {
+                    localStorage.setItem('charSeen', '1');
+                }
+
+                sessionStorage.setItem('lastPath', currentPath);
+            })();
+        </script>
+        {# Connecting Google Fonts — Oswald for headings, Lora for body text #}
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;600;700&family=Lora:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+        <link rel="stylesheet" href="{% static 'restaurant/style.css' %}">
+        <link rel="icon" href="{% static 'restaurant/Images/icon.png' %}">
+    </head>
+    <body class="{% block body_class %}{% endblock %}{% if user.is_authenticated %} {% if user.role == 6 %}role-owner{% elif user.role == 1 %}role-manager{% elif user.role == 2 %}role-server{% elif user.role == 3 %}role-kitchen{% elif user.role == 4 %}role-driver{% elif user.role == 5 %}role-customer{% endif %}{% else %} role-guest{% endif %}">
+
+        {# ====== HEADER AND NAV ====== #}
+        <header>
+            <img src="{% static 'restaurant/Images/logo.png' %}" alt="Urban Spark Logo" width="120">
+            <h1>Urban Spark</h1>
+            <nav>
+                <ul>
+                    {# customer facing links: only show to guests and logged in customers #}
+                    {% if not user.is_authenticated or user.role == 5 %}
+                        <li><a href="{% url 'index' %}">Home</a></li>
+                        <li><a href="{% url 'menu_item_list' %}">Menu</a></li>
+                        <li><a href="{% url 'reservation_create' %}">Book a Table</a></li>
+                        <li><a href="{% url 'menu_item_list' %}">Place an Order</a></li>
+                    {% endif %}
+                    {# customer account links, only for logged in customers #}
+                    {% if user.is_authenticated and user.role == 5 %}
+                        <li><a href="{% url 'customer_dashboard' %}">My Account</a></li>
+                        <li><a href="{% url 'order_list' %}">My Orders</a></li>
+                        <li><a href="{% url 'reservation_list' %}">My Reservations</a></li>
+                    {% endif %}
+                    {# staff dashboard link, only for logged in staff #}
+                    {% if user.is_authenticated and user.role != 5 %}
+                        <li><a href="{% url 'staff_index' %}">Dashboard</a></li>
+                    {% endif %}
+                    {# toggle between logout and login depending on auth state #}
+                    {% if user.is_authenticated %}
+                        <li class="logout-button"><a href="{% url 'user_logout' %}">Logout</a></li>
+                    {% else %}
+                        <li class="logout-button"><a href="{% url 'customer_login' %}">Login</a></li>
+                        <li><a href="{% url 'staff_login' %}">Staff View</a></li>
+                    {% endif %}
+                </ul>
+            </nav>
+        </header>
+
+        {# ====== FLASH MESSAGES ====== #}
+        {# Django messages framework: success, error, warning shown here #}
+        {% if messages %}
+        <div class="messages">
+            {% for message in messages %}
+            <div class="message {{ message.tags }}">{{ message }}</div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        {# ====== MANAGER NOTES BAR ====== #}
+        {# shows active notes from managers targeted at the logged-in user's role #}
+        {# notes are injected by the manager_notes context processor in context_processors.py #}
+        {# notes are scoped to the user's restaurant and auto-expire after 24 hours #}
+        {# customers never see manager notes since they are internal staff communications #}
+        {% if user.is_authenticated and user.role != 5 %}
+            {% for note in active_manager_notes %}
+            <div class="manager-note-bar" id="manager-note-{{ note.id }}">
+                <p>📌 <strong>Note from Management:</strong> {{ note.message }}</p>
+                <button class="note-dismiss-btn" onclick="dismissNote({{ note.id }})">✕</button>
+            </div>
+            {% endfor %}
+        {% endif %}
+
+        {# ====== MAIN CONTENT BLOCK ====== #}
+        {# each template fills this block with its own content #}
+        <main>
+            {% block content %}
+            {% endblock %}
+        </main>
+
+        {# ====== FOOTER ====== #}
+        {# footer is sticky, stays at the bottom even on short pages via flexbox on body in CSS #}
+        <footer>
+            <p>&copy; 2026 Urban Spark. All rights reserved.</p>
+            {# last updated date is only visible to authenticated staff, not relevant to customers #}
+            {% if user.is_authenticated and user.role != 5 %}
+                <p>Last Updated: <time datetime="2026-05-01">May 01, 2026</time></p>
+            {% endif %}
+        </footer>
+
+        {# ====== SCROLL POSITION SCRIPT ====== #}
+        {# saves scroll position before cart actions so the page returns to the same spot after redirect #}
+        <script>
+            // if a scroll position was saved from a previous cart action, restore it and clear it
+            if (sessionStorage.getItem('scroll')) {
+                window.scrollTo(0, sessionStorage.getItem('scroll'));
+                sessionStorage.removeItem('scroll');
+            }
+
+            // save scroll position whenever a cart link or form is clicked
+            document.querySelectorAll('a[href*="cart/"], form[action*="cart/"]').forEach(el => {
+                el.addEventListener('click', () => sessionStorage.setItem('scroll', window.scrollY));
+                el.addEventListener('submit', () => sessionStorage.setItem('scroll', window.scrollY));
+            });
+        </script>
+
+        {# ====== MANAGER NOTE DISMISS SCRIPT ====== #}
+        {# hides notes the user already dismissed using localStorage #}
+        {# localStorage is cleared on logout so notes reappear on next login #}
+        <script>
+            document.querySelectorAll('.manager-note-bar').forEach(function(bar) {
+                var noteId = bar.id.replace('manager-note-', '');
+                if (localStorage.getItem('dismissed_note_' + noteId)) {
+                    bar.style.display = 'none';
+                }
+            });
+
+            function dismissNote(noteId) {
+                localStorage.setItem('dismissed_note_' + noteId, 'true');
+                document.getElementById('manager-note-' + noteId).style.display = 'none';
+            }
+        </script>
+
+        {# ====== CATEGORY HIGHLIGHT SCRIPT ====== #}
+        {# highlights the active category in the sidebar as the user scrolls through the menu #}
+        <script>
+            // when the user scrolls, check which category section is on screen and highlight it in the sidebar
+            window.addEventListener('scroll', function() {
+                var current = '';
+
+                // loop through each category section and find the one closest to the top of the screen
+                document.querySelectorAll('.menu-category-section').forEach(function(section) {
+                    if (window.scrollY >= section.offsetTop - 150) {
+                        current = section.id;
+                    }
+                });
+
+                // remove active class from all links, then add it to the one that matches current section
+                document.querySelectorAll('.menu-categories ul li a').forEach(function(link) {
+                    link.classList.remove('active');
+                    if (link.getAttribute('href') === '#' + current) {
+                        link.classList.add('active');
+                    }
+                });
+            });
+        </script>
+
+        {# ====== CATEGORY CLICK HIGHLIGHT SCRIPT ====== #}
+        {# handles the case where the page does not need to scroll to reach a category #}
+        {# without this, clicking Sides or Desserts on a short page would never trigger the scroll event #}
+        <script>
+            // when a category link is clicked, immediately mark it as active without waiting for a scroll event
+            document.querySelectorAll('.menu-categories ul li a').forEach(function(link) {
+                link.addEventListener('click', function() {
+                    // remove active from all links first
+                    document.querySelectorAll('.menu-categories ul li a').forEach(function(l) {
+                        l.classList.remove('active');
+                    });
+                    // set active on the one that was just clicked
+                    this.classList.add('active');
+                });
+            });
+        </script>
+
+        {# ====== ROLE CHARACTERS ====== #}
+        {# Shows an animated character in the bottom right corner based on the current user role #}
+
+        <div class="role-character" id="role-character-container" style="display:none;">
+
+            {# CUSTOMER #}
+            <svg id="char-customer" style="display:none;" width="90" height="110" viewBox="0 0 80 110">
+                <ellipse cx="40" cy="106" rx="18" ry="4" fill="rgba(0,0,0,0.08)"/>
+                <g class="char-body">
+                    <rect x="26" y="52" width="28" height="32" rx="6" fill="#EDE8DC" stroke="#C0522A" stroke-width="1.5"/>
+                    <rect x="26" y="60" width="28" height="4" fill="rgba(192,82,42,0.18)"/>
+                    <rect x="26" y="68" width="28" height="4" fill="rgba(192,82,42,0.18)"/>
+                    <rect x="28" y="82" width="10" height="20" rx="4" fill="#7EB5CC"/>
+                    <rect x="42" y="82" width="10" height="20" rx="4" fill="#7EB5CC"/>
+                    <ellipse cx="33" cy="102" rx="7" ry="4" fill="#4A5A40"/>
+                    <ellipse cx="47" cy="102" rx="7" ry="4" fill="#4A5A40"/>
+                    <rect x="14" y="54" width="12" height="8" rx="4" fill="#EDE8DC" stroke="#C0522A" stroke-width="1.2"/>
+                    <g class="char-arm">
+                        <rect x="54" y="54" width="12" height="8" rx="4" fill="#EDE8DC" stroke="#C0522A" stroke-width="1.2"/>
+                        <g class="char-prop">
+                            <rect x="57" y="38" width="10" height="17" rx="3" fill="#2C2A22"/>
+                            <rect x="59" y="40" width="6" height="11" rx="1" fill="#7EB5CC"/>
+                        </g>
+                    </g>
+                </g>
+                <g class="char-head">
+                    <ellipse cx="40" cy="38" rx="14" ry="15" fill="#C8956A"/>
+                    <circle cx="30" cy="28" r="8" fill="#1a0f00"/>
+                    <circle cx="38" cy="23" r="9" fill="#1a0f00"/>
+                    <circle cx="47" cy="25" r="8" fill="#1a0f00"/>
+                    <circle cx="53" cy="31" r="7" fill="#1a0f00"/>
+                    <circle cx="27" cy="34" r="6" fill="#1a0f00"/>
+                    <circle cx="34" cy="38" r="2.5" fill="#2C2A22"/>
+                    <circle cx="46" cy="38" r="2.5" fill="#2C2A22"/>
+                    <path d="M33 44 Q40 50 47 44" fill="none" stroke="#2C2A22" stroke-width="1.8" stroke-linecap="round"/>
+                </g>
+            </svg>
+
+        {# SERVER #}
+        <svg id="char-server" style="display:none;" width="90" height="110" viewBox="0 0 80 110">
+            <ellipse cx="40" cy="106" rx="18" ry="4" fill="rgba(0,0,0,0.08)"/>
+            <g class="char-body">
+                <!-- waistcoat uniform -->
+                <rect x="26" y="52" width="28" height="32" rx="6" fill="#2C2A22" stroke="#1a1a14" stroke-width="1.5"/>
+                <!-- white shirt visible in centre -->
+                <rect x="32" y="52" width="16" height="32" rx="3" fill="#F5F0E8"/>
+                <!-- waistcoat buttons -->
+                <circle cx="40" cy="58" r="1.5" fill="#D4952B"/>
+                <circle cx="40" cy="64" r="1.5" fill="#D4952B"/>
+                <circle cx="40" cy="70" r="1.5" fill="#D4952B"/>
+                <!-- legs -->
+                <rect x="28" y="82" width="10" height="20" rx="4" fill="#2C2A22"/>
+                <rect x="42" y="82" width="10" height="20" rx="4" fill="#2C2A22"/>
+                <ellipse cx="33" cy="102" rx="7" ry="4" fill="#1a1a14"/>
+                <ellipse cx="47" cy="102" rx="7" ry="4" fill="#1a1a14"/>
+                <!-- left arm static -->
+                <rect x="14" y="54" width="12" height="8" rx="4" fill="#2C2A22" stroke="#1a1a14" stroke-width="1.2"/>
+                <!-- right arm holding tray -->
+                <g class="char-arm">
+                    <rect x="54" y="50" width="12" height="8" rx="4" fill="#2C2A22" stroke="#1a1a14" stroke-width="1.2"/>
+                    <g class="char-prop">
+                        <!-- tray -->
+                        <ellipse cx="63" cy="47" rx="11" ry="3.5" fill="#8B5E3C" stroke="#6b4020" stroke-width="1"/>
+                        <!-- wine glass on tray -->
+                        <rect x="60" y="38" width="5" height="9" rx="1" fill="rgba(126,181,204,0.6)" stroke="#7EB5CC" stroke-width="1"/>
+                        <ellipse cx="62" cy="38" rx="4" ry="1.5" fill="rgba(126,181,204,0.4)"/>
+                        <!-- small plate -->
+                        <ellipse cx="68" cy="47" rx="4" ry="1.5" fill="#FDFAF5" stroke="#C0C0B0" stroke-width="0.5"/>
+                    </g>
+                </g>
+            </g>
+            <!-- head: neat short hair, warm skin -->
+            <g class="char-head">
+                <ellipse cx="40" cy="36" rx="14" ry="15" fill="#C8956A"/>
+                <!-- neat short cropped hair -->
+                <path d="M26 30 Q27 18 40 17 Q53 18 54 30 Q52 20 40 20 Q28 20 26 30 Z" fill="#2C2A22"/>
+                <!-- fade sides -->
+                <rect x="26" y="28" width="4" height="6" rx="2" fill="#1a1a14"/>
+                <rect x="50" y="28" width="4" height="6" rx="2" fill="#1a1a14"/>
+                <circle cx="34" cy="36" r="2.5" fill="#2C2A22"/>
+                <circle cx="46" cy="36" r="2.5" fill="#2C2A22"/>
+                <path d="M35 42 Q40 46 45 42" fill="none" stroke="#2C2A22" stroke-width="1.5" stroke-linecap="round"/>
+            </g>
+        </svg>
+
+            {# KITCHEN #}
+            <svg id="char-kitchen" style="display:none;" width="90" height="110" viewBox="0 0 80 110">
+                <ellipse cx="40" cy="106" rx="18" ry="4" fill="rgba(0,0,0,0.08)"/>
+                <g class="char-body">
+                    <rect x="25" y="52" width="30" height="33" rx="6" fill="#FDFAF5" stroke="#C0C0B0" stroke-width="1.5"/>
+                    <circle cx="40" cy="59" r="1.5" fill="#C0C0B0"/>
+                    <circle cx="40" cy="65" r="1.5" fill="#C0C0B0"/>
+                    <circle cx="40" cy="71" r="1.5" fill="#C0C0B0"/>
+                    <rect x="28" y="83" width="10" height="19" rx="4" fill="#4A5A40"/>
+                    <rect x="42" y="83" width="10" height="19" rx="4" fill="#4A5A40"/>
+                    <ellipse cx="33" cy="102" rx="7" ry="4" fill="#2C2A22"/>
+                    <ellipse cx="47" cy="102" rx="7" ry="4" fill="#2C2A22"/>
+                    <rect x="13" y="54" width="13" height="8" rx="4" fill="#FDFAF5" stroke="#C0C0B0" stroke-width="1.2"/>
+                    <g class="char-arm">
+                        <rect x="54" y="54" width="13" height="8" rx="4" fill="#FDFAF5" stroke="#C0C0B0" stroke-width="1.2"/>
+                        <g class="char-prop">
+                            <rect x="63" y="42" width="4" height="18" rx="2" fill="#8B5E3C"/>
+                            <rect x="60" y="36" width="10" height="8" rx="2" fill="#C0522A"/>
+                        </g>
+                    </g>
+                </g>
+                <g class="char-head">
+                    <ellipse cx="40" cy="40" rx="14" ry="14" fill="#8B5E3C"/>
+                    <rect x="25" y="30" width="30" height="7" rx="3" fill="#FDFAF5" stroke="#C0C0B0" stroke-width="1"/>
+                    <ellipse cx="40" cy="20" rx="11" ry="12" fill="#FDFAF5" stroke="#C0C0B0" stroke-width="1"/>
+                    <ellipse cx="40" cy="48" rx="8" ry="3" fill="rgba(44,42,34,0.12)"/>
+                    <circle cx="34" cy="40" r="2.5" fill="#2C2A22"/>
+                    <circle cx="46" cy="40" r="2.5" fill="#2C2A22"/>
+                    <path d="M35 46 Q40 50 45 46" fill="none" stroke="#2C2A22" stroke-width="1.5" stroke-linecap="round"/>
+                </g>
+            </svg>
+
+            {# DRIVER #}
+            <svg id="char-driver" style="display:none;" width="90" height="110" viewBox="0 0 80 110">
+                <ellipse cx="40" cy="106" rx="22" ry="4" fill="rgba(0,0,0,0.08)"/>
+                <g class="char-driver-lean">
+                    <rect x="14" y="72" width="52" height="18" rx="8" fill="#4A5A40" stroke="#2C2A22" stroke-width="1.5"/>
+                    <rect x="22" y="68" width="36" height="8" rx="4" fill="#6B7F5E"/>
+                    <rect x="44" y="58" width="4" height="14" rx="2" fill="#2C2A22"/>
+                    <rect x="38" y="56" width="16" height="4" rx="2" fill="#2C2A22"/>
+                    <circle cx="58" cy="92" r="10" fill="none" stroke="#2C2A22" stroke-width="3"/>
+                    <circle cx="58" cy="92" r="4" fill="#4A5A40"/>
+                    <g class="char-wheel" style="transform-origin:58px 92px">
+                        <line x1="58" y1="82" x2="58" y2="102" stroke="#6B7F5E" stroke-width="1.5"/>
+                        <line x1="48" y1="92" x2="68" y2="92" stroke="#6B7F5E" stroke-width="1.5"/>
+                    </g>
+                    <circle cx="22" cy="92" r="10" fill="none" stroke="#2C2A22" stroke-width="3"/>
+                    <circle cx="22" cy="92" r="4" fill="#4A5A40"/>
+                    <g class="char-wheel" style="transform-origin:22px 92px">
+                        <line x1="22" y1="82" x2="22" y2="102" stroke="#6B7F5E" stroke-width="1.5"/>
+                        <line x1="12" y1="92" x2="32" y2="92" stroke="#6B7F5E" stroke-width="1.5"/>
+                    </g>
+                    <rect x="26" y="46" width="22" height="26" rx="6" fill="#C0522A" stroke="#9e3f1a" stroke-width="1.5"/>
+                    <rect x="10" y="48" width="18" height="20" rx="4" fill="#D4952B" stroke="#B07820" stroke-width="1.5"/>
+                    <text x="19" y="61" text-anchor="middle" font-size="7" fill="#2C2A22" font-weight="700">US</text>
+                    <rect x="42" y="54" width="14" height="7" rx="3" fill="#C0522A" stroke="#9e3f1a" stroke-width="1"/>
+                    <rect x="30" y="70" width="8" height="8" rx="3" fill="#9e3f1a"/>
+                    <rect x="40" y="70" width="8" height="8" rx="3" fill="#9e3f1a"/>
+                </g>
+                <g class="char-head" style="transform-origin:37px 40px">
+                    <ellipse cx="37" cy="40" rx="14" ry="13" fill="#2C2A22"/>
+                    <path d="M24 40 Q37 32 50 40 Q50 48 37 50 Q24 48 24 40" fill="#7EB5CC" opacity="0.7"/>
+                    <path d="M24 38 Q37 30 50 38" fill="none" stroke="#C0522A" stroke-width="2"/>
+                    <path d="M24 42 Q16 44 14 50 Q16 54 20 52 Q18 48 24 46" fill="#8B4513"/>
+                </g>
+            </svg>
+
+            {# MANAGER #}
+            <svg id="char-manager" style="display:none;" width="90" height="110" viewBox="0 0 80 110">
+                <ellipse cx="40" cy="106" rx="18" ry="4" fill="rgba(0,0,0,0.08)"/>
+                <g class="char-body">
+                    <rect x="25" y="52" width="30" height="33" rx="6" fill="#4A5A40" stroke="#2C2A22" stroke-width="1.5"/>
+                    <path d="M36 52 L40 62 L44 52" fill="#F5F0E8"/>
+                    <polygon points="39,55 41,55 40,65" fill="#C0522A"/>
+                    <rect x="43" y="60" width="8" height="6" rx="2" fill="#3a4832"/>
+                    <rect x="28" y="83" width="10" height="19" rx="4" fill="#2C2A22"/>
+                    <rect x="42" y="83" width="10" height="19" rx="4" fill="#2C2A22"/>
+                    <ellipse cx="33" cy="102" rx="7" ry="4" fill="#1a1a14"/>
+                    <ellipse cx="47" cy="102" rx="7" ry="4" fill="#1a1a14"/>
+                    <rect x="13" y="54" width="13" height="8" rx="4" fill="#4A5A40" stroke="#2C2A22" stroke-width="1.2"/>
+                    <g class="char-arm">
+                        <rect x="54" y="52" width="13" height="8" rx="4" fill="#4A5A40" stroke="#2C2A22" stroke-width="1.2"/>
+                        <g class="char-prop">
+                            <rect x="55" y="36" width="18" height="22" rx="3" fill="#FDFAF5" stroke="#C0C0B0" stroke-width="1.5"/>
+                            <rect x="61" y="33" width="6" height="6" rx="2" fill="#C0522A"/>
+                            <line x1="58" y1="44" x2="70" y2="44" stroke="#C0C0B0" stroke-width="1"/>
+                            <line x1="58" y1="48" x2="70" y2="48" stroke="#C0C0B0" stroke-width="1"/>
+                            <line x1="58" y1="52" x2="66" y2="52" stroke="#C0C0B0" stroke-width="1"/>
+                        </g>
+                    </g>
+                </g>
+                <g class="char-head">
+                    <ellipse cx="40" cy="36" rx="14" ry="15" fill="#C8956A"/>
+                    <path d="M26 28 Q30 18 40 19 Q52 18 54 28 Q52 22 44 21 Q36 20 28 26 Z" fill="#2C2A22"/>
+                    <path d="M32 19 Q31 26 30 30" fill="none" stroke="#C8956A" stroke-width="1.5"/>
+                    <path d="M32 19 Q44 17 54 28 Q52 22 44 21 Q38 20 32 19 Z" fill="#2C2A22"/>
+                    <circle cx="34" cy="36" r="2.5" fill="#2C2A22"/>
+                    <circle cx="46" cy="36" r="2.5" fill="#2C2A22"/>
+                    <path d="M35 42 Q40 46 45 42" fill="none" stroke="#2C2A22" stroke-width="1.5" stroke-linecap="round"/>
+                </g>
+            </svg>
+
+            {# OWNER #}
+            <svg id="char-owner" style="display:none;" width="90" height="110" viewBox="0 0 80 110">
+                <ellipse cx="40" cy="106" rx="18" ry="4" fill="rgba(0,0,0,0.08)"/>
+                <g class="char-body">
+                    <rect x="25" y="52" width="30" height="33" rx="6" fill="#2C2A22" stroke="#1a1a14" stroke-width="1.5"/>
+                    <path d="M36 52 L40 63 L44 52" fill="#F5F0E8"/>
+                    <polygon points="39,55 41,55 40,67" fill="#D4952B"/>
+                    <polygon points="43,58 51,58 51,62 47,60" fill="#D4952B"/>
+                    <rect x="28" y="83" width="10" height="19" rx="4" fill="#2C2A22"/>
+                    <rect x="42" y="83" width="10" height="19" rx="4" fill="#2C2A22"/>
+                    <ellipse cx="33" cy="102" rx="7" ry="4" fill="#1a1a14"/>
+                    <ellipse cx="47" cy="102" rx="7" ry="4" fill="#1a1a14"/>
+                    <rect x="13" y="58" width="18" height="7" rx="4" fill="#2C2A22" stroke="#1a1a14" stroke-width="1"/>
+                    <rect x="49" y="58" width="18" height="7" rx="4" fill="#2C2A22" stroke="#1a1a14" stroke-width="1"/>
+                    <rect x="22" y="62" width="36" height="7" rx="4" fill="#2C2A22" stroke="#1a1a14" stroke-width="1"/>
+                </g>
+                <g class="char-head">
+                    <ellipse cx="40" cy="36" rx="14" ry="15" fill="#8B6340"/>
+                    <path d="M26 28 Q28 18 40 17 Q52 18 54 28 Q50 20 40 20 Q30 20 26 28 Z" fill="#B0A898"/>
+                    <path d="M38 17 Q40 14 42 17 Q40 18 38 17 Z" fill="#B0A898"/>
+                    <rect x="26" y="28" width="5" height="8" rx="2" fill="#C8C0B4"/>
+                    <rect x="49" y="28" width="5" height="8" rx="2" fill="#C8C0B4"/>
+                    <circle cx="34" cy="35" r="2.5" fill="#2C2A22"/>
+                    <circle cx="46" cy="35" r="2.5" fill="#2C2A22"/>
+                    <path d="M36 42 Q40 44 44 41" fill="none" stroke="#2C2A22" stroke-width="1.8" stroke-linecap="round"/>
+                </g>
+            </svg>
+
+            {# GUEST #}
+            <svg id="char-guest" style="display:none;" width="90" height="110" viewBox="0 0 80 110">
+                <ellipse cx="40" cy="106" rx="18" ry="4" fill="rgba(0,0,0,0.08)"/>
+                <g class="char-body">
+                    <rect x="26" y="52" width="28" height="32" rx="6" fill="#7EB5CC" stroke="#5a90aa" stroke-width="1.5"/>
+                    <text x="40" y="72" text-anchor="middle" font-size="16" fill="#FDFAF5" font-weight="700">?</text>
+                    <rect x="28" y="82" width="10" height="20" rx="4" fill="#6B7F5E"/>
+                    <rect x="42" y="82" width="10" height="20" rx="4" fill="#6B7F5E"/>
+                    <ellipse cx="33" cy="102" rx="7" ry="4" fill="#4A5A40"/>
+                    <ellipse cx="47" cy="102" rx="7" ry="4" fill="#4A5A40"/>
+                    <rect x="14" y="54" width="12" height="8" rx="4" fill="#7EB5CC" stroke="#5a90aa" stroke-width="1.2"/>
+                    <g class="char-arm">
+                        <rect x="54" y="54" width="12" height="8" rx="4" fill="#7EB5CC" stroke="#5a90aa" stroke-width="1.2"/>
+                    </g>
+                </g>
+                <g class="char-head">
+                    <ellipse cx="40" cy="36" rx="15" ry="16" fill="#D4A574"/>
+                    <path d="M25 30 Q26 18 40 17 Q54 18 55 30 Q50 22 40 22 Q30 22 25 30" fill="#8B6340"/>
+                    <path d="M28 22 Q26 14 30 12 Q32 18 30 22 Z" fill="#8B6340"/>
+                    <path d="M40 18 Q40 10 43 9 Q43 16 42 19 Z" fill="#8B6340"/>
+                    <path d="M52 22 Q54 14 50 12 Q48 18 50 22 Z" fill="#8B6340"/>
+                    <rect x="28" y="33" width="10" height="7" rx="3" fill="#2C2A22"/>
+                    <rect x="42" y="33" width="10" height="7" rx="3" fill="#2C2A22"/>
+                    <line x1="38" y1="36" x2="42" y2="36" stroke="#2C2A22" stroke-width="1.5"/>
+                    <line x1="24" y1="35" x2="28" y2="35" stroke="#2C2A22" stroke-width="1.5"/>
+                    <line x1="52" y1="35" x2="56" y2="35" stroke="#2C2A22" stroke-width="1.5"/>
+                    <path d="M33 44 Q40 50 47 44" fill="none" stroke="#2C2A22" stroke-width="1.5" stroke-linecap="round"/>
+                </g>
+            </svg>
+
+        </div>
+
+        {# show the right character based on the body class #}
+        <script>
+            (function () {
+                var body = document.body;
+                var container = document.getElementById('role-character-container');
+                var map = {
+                    'role-customer': 'char-customer',
+                    'role-server':   'char-server',
+                    'role-kitchen':  'char-kitchen',
+                    'role-driver':   'char-driver',
+                    'role-manager':  'char-manager',
+                    'role-owner':    'char-owner',
+                    'role-guest':    'char-guest'
+                };
+                var roles = Object.keys(map);
+                for (var i = 0; i < roles.length; i++) {
+                    if (body.classList.contains(roles[i])) {
+                        var svg = document.getElementById(map[roles[i]]);
+                        if (svg) {
+                            svg.style.display = 'block';
+                            container.style.display = 'block';
+                        }
+                        break;
+                    }
+                }
+            })();
+        </script>
+
+    </body>
+</html>

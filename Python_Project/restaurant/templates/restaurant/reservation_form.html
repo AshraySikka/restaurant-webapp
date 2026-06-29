@@ -1,0 +1,754 @@
+{% extends 'base.html' %}
+
+{% block title %}Book a Table | Urban Spark{% endblock %}
+
+{% block content %}
+
+{# ====== RESERVATION FORM ====== #}
+{# two column layout: form on the left, floor plan on the right #}
+{# floor plan column shows a placeholder until restaurant, datetime, and party size are all filled #}
+{# on mobile both columns stack vertically #}
+
+<div style="display:grid; grid-template-columns:420px 1fr; gap:2rem; align-items:start; max-width:1100px; margin:0 auto;">
+
+    {# ====== LEFT COLUMN: FORM ====== #}
+    <div class="auth-box" style="margin:0;">
+        <h2>Book a Table</h2>
+
+        <form method="POST" class="auth-form">
+            {% csrf_token %}
+
+            {# non-field errors rendered as styled messages #}
+            {% if form.non_field_errors %}
+                {% for error in form.non_field_errors %}
+                    <p class="auth-message error">{{ error }}</p>
+                {% endfor %}
+            {% endif %}
+
+            {# restaurant first so JS knows which layout URL to fetch #}
+            <p>
+                {{ form.restaurant.label_tag }}
+                {{ form.restaurant }}
+                {% if form.restaurant.errors %}
+                    {% for error in form.restaurant.errors %}
+                        <span style="color:#8B2A1A; font-size:0.85rem;">{{ error }}</span>
+                    {% endfor %}
+                {% endif %}
+            </p>
+
+            {# datetime split into date picker + time slot dropdown #}
+            {# the hidden reservation_datetime field is kept for form POST validation #}
+            {# JS combines the visible date + time into the hidden field on every change #}
+            {{ form.reservation_datetime.as_hidden }}
+            {% if form.reservation_datetime.errors %}
+                {% for error in form.reservation_datetime.errors %}
+                    <p style="color:#8B2A1A; font-size:0.85rem;">{{ error }}</p>
+                {% endfor %}
+            {% endif %}
+
+            <p>
+                <label class="form-label" for="slot-date">Date and Time</label>
+                <input
+                    type="date"
+                    id="slot-date"
+                    class="review-input"
+                    style="margin-bottom:0.5rem; width:100%;"
+                >
+            </p>
+            <p>
+                <label class="form-label" for="slot-time">Time</label>
+                <select id="slot-time" class="review-input" style="width:100%;" disabled>
+                    <option value="">-- Select a restaurant and date first --</option>
+                </select>
+                <span id="slot-no-hours-msg" style="display:none; font-size:0.82rem; color:#888;">
+                    Select a restaurant first to see available time slots.
+                </span>
+            </p>
+            <p>
+                {{ form.duration.label_tag }}
+                {{ form.duration }}
+                {% if form.duration.errors %}
+                    {% for error in form.duration.errors %}
+                        <span style="color:#8B2A1A; font-size:0.85rem;">{{ error }}</span>
+                    {% endfor %}
+                {% endif %}
+            </p>
+
+            {# party size third, must be filled before the floor plan loads so greying works correctly #}
+            {# parties over 20 are blocked here with a prompt to contact the restaurant directly #}
+            <p>
+                {{ form.party_size.label_tag }}
+                {{ form.party_size }}
+                {% if form.party_size.errors %}
+                    {% for error in form.party_size.errors %}
+                        <span style="color:#8B2A1A; font-size:0.85rem;">{{ error }}</span>
+                    {% endfor %}
+                {% endif %}
+            </p>
+
+            {# large party notice shown dynamically via JS when party size exceeds 20 #}
+            <div id="large-party-notice" style="display:none; background:#FFF8E6; border:1px solid var(--gold); border-left:4px solid var(--gold); border-radius:var(--radius-sm); padding:0.75rem 1rem; margin-bottom:1rem; font-size:0.88rem;">
+                For parties larger than 20, please contact us directly to arrange your booking.
+                <br>
+                <a href="tel:403-555-0001" style="color:var(--burnt-orange); font-weight:600;">Call 403-555-0001</a>
+                &nbsp;&middot;&nbsp;
+                <a href="mailto:hello@urbanspark.com" style="color:var(--burnt-orange); font-weight:600;">Email us</a>
+            </div>
+
+            {# hidden table field, value is set by clicking tables in the floor plan grid #}
+            {# for large parties (9-20) multiple table IDs are stored as comma-separated values #}
+            {# no dropdown shown, customer must select from the grid #}
+            {{ form.table.as_hidden }}
+            {% if form.table.errors %}
+                {% for error in form.table.errors %}
+                    <p style="color:#8B2A1A; font-size:0.85rem;">{{ error }}</p>
+                {% endfor %}
+            {% endif %}
+
+            {# selected table confirmation shown once a table is clicked in the grid #}
+            {# for large parties this updates to show combined seat count and remaining seats needed #}
+            <div id="selected-table-display" style="display:none; background:var(--cream); border-left:3px solid var(--sage-green); border-radius:var(--radius-sm); padding:0.6rem 0.85rem; margin-bottom:0.75rem; font-size:0.9rem;">
+                <strong id="selected-table-label"></strong>
+                <span style="color:#888; font-size:0.8rem;">
+                    &mdash; <a href="#" onclick="clearTableSelection(); return false;">Clear Selection</a>
+                </span>
+            </div>
+
+            {# step hint updates dynamically as the customer fills in each field #}
+            <p id="floor-plan-step-hint" style="font-size:0.82rem; color:#888; margin-bottom:1.25rem;">
+                Fill in restaurant, date and time, and party size above to see the floor plan
+            </p>
+
+            {# contact info block #}
+            {# logged in customers see editable visible inputs synced to hidden form fields #}
+            {# guests see the real Django form fields with required placeholders #}
+            <div style="background:var(--cream); border-radius:var(--radius-sm); padding:1rem; margin-bottom:1rem; border-left:3px solid var(--sage-green);">
+                <p style="font-family:var(--font-heading); font-size:0.78rem; text-transform:uppercase; letter-spacing:1px; color:var(--sage-green); margin-bottom:0.75rem;">
+                    Contact Information
+                    {% if customer %}
+                        <span style="font-size:0.72rem; color:#888; font-family:var(--font-body); text-transform:none; letter-spacing:0;">
+                            Pre-filled from your account, you can edit below
+                        </span>
+                    {% else %}
+                        <span style="font-size:0.72rem; color:#888; font-family:var(--font-body); text-transform:none; letter-spacing:0;">
+                            All fields required
+                        </span>
+                    {% endif %}
+                </p>
+
+                {% if customer %}
+                    {# hidden Django form fields so POST validation still passes #}
+                    {{ form.guest_name }}
+                    {{ form.guest_email }}
+                    {{ form.guest_phone_number }}
+
+                    {# visible editable inputs that sync to the hidden fields above on every keystroke #}
+                    <p>
+                        <label class="form-label">Name</label>
+                        <input type="text" class="review-input"
+                            value="{{ customer.user.first_name }} {{ customer.user.last_name }}"
+                            oninput="document.getElementById('id_guest_name').value = this.value">
+                    </p>
+                    <p>
+                        <label class="form-label">Email</label>
+                        <input type="email" class="review-input"
+                            value="{{ customer.user.email }}"
+                            oninput="document.getElementById('id_guest_email').value = this.value">
+                    </p>
+                    <p>
+                        <label class="form-label">Phone</label>
+                        <input type="text" class="review-input"
+                            value="{{ customer.phone_number }}"
+                            oninput="document.getElementById('id_guest_phone_number').value = this.value">
+                    </p>
+
+                {% else %}
+                    {# guest: Django form fields with required placeholders #}
+                    <p>
+                        {{ form.guest_name.label_tag }}
+                        {{ form.guest_name }}
+                        {% if form.guest_name.errors %}
+                            {% for error in form.guest_name.errors %}
+                                <span style="color:#8B2A1A; font-size:0.85rem;">{{ error }}</span>
+                            {% endfor %}
+                        {% endif %}
+                    </p>
+                    <p>
+                        {{ form.guest_email.label_tag }}
+                        {{ form.guest_email }}
+                        {% if form.guest_email.errors %}
+                            {% for error in form.guest_email.errors %}
+                                <span style="color:#8B2A1A; font-size:0.85rem;">{{ error }}</span>
+                            {% endfor %}
+                        {% endif %}
+                    </p>
+                    <p>
+                        {{ form.guest_phone_number.label_tag }}
+                        {{ form.guest_phone_number }}
+                        {% if form.guest_phone_number.errors %}
+                            {% for error in form.guest_phone_number.errors %}
+                                <span style="color:#8B2A1A; font-size:0.85rem;">{{ error }}</span>
+                            {% endfor %}
+                        {% endif %}
+                    </p>
+                {% endif %}
+            </div>
+
+            {# deposit notice always visible before submit #}
+            <div style="background:#FFF8E6; border:1px solid var(--gold); border-left:4px solid var(--gold); border-radius:var(--radius-sm); padding:0.75rem 1rem; margin-bottom:1.25rem; font-size:0.88rem;">
+                <strong>Deposit Required:</strong> A $10.00 deposit is required to secure your reservation. You will be taken to a payment page after confirming.
+            </div>
+
+            <button type="submit" id="submit-btn" class="auth-button">Confirm and Pay Deposit</button>
+        </form>
+
+        {# bottom link is context aware #}
+        {# logged in customers go back to their reservations list #}
+        {# guests with an existing order session are prompted to create an account to link it #}
+        {# guests with no session get the standard log in or create account prompts #}
+        <div style="text-align:center; margin-top:1rem; font-size:0.9rem;">
+            {% if request.user.is_authenticated %}
+                <a href="{% url 'reservation_list' %}">Back to Reservations</a>
+            {% elif guest_order_id %}
+                <p style="font-size:0.82rem; color:#888; margin-bottom:0.5rem;">
+                    Have an account? Log in to manage your reservation.
+                </p>
+                <a href="{% url 'customer_login' %}">Log in</a>
+                &nbsp;&middot;&nbsp;
+                <a href="{% url 'customer_signup' %}">Create an account to track your reservation</a>
+            {% else %}
+                <a href="{% url 'customer_login' %}">Log in to manage your reservations</a>
+                &nbsp;&middot;&nbsp;
+                <a href="{% url 'customer_signup' %}">Create an account</a>
+            {% endif %}
+        </div>
+    </div>
+
+    {# ====== RIGHT COLUMN: FLOOR PLAN ====== #}
+
+    {# placeholder shown before all three required fields are filled #}
+    <div id="floor-plan-placeholder">
+        <div class="dashboard-section" style="padding:2.5rem; text-align:center; color:#888;">
+            <p style="font-size:2rem; margin-bottom:0.75rem;">🪑</p>
+            <p style="font-size:1rem; font-weight:500; color:var(--dark-text); margin-bottom:0.35rem;">Restaurant layout will appear here</p>
+            <p style="font-size:0.85rem; margin-bottom:0;">Select a restaurant, date and time, and party size to see available tables</p>
+        </div>
+    </div>
+
+    {# floor plan column shown once all three fields are filled #}
+    {# for large parties the header tells the customer to select multiple tables #}
+    <div id="floor-plan-column" style="display:none;">
+        <div class="dashboard-section" style="padding:1.25rem;">
+            <div class="dashboard-section-header">
+                <h3 style="margin-bottom:0;">Restaurant Floor Plan</h3>
+                <span id="floor-plan-instruction" style="font-size:0.8rem; color:#888;">Click a green table to select it</span>
+            </div>
+            <div id="floor-plan-inline-body" style="margin-top:1rem; overflow-x:auto;">
+                {# Ajay's table_layout_view partial is injected here via fetch #}
+            </div>
+        </div>
+    </div>
+
+</div>
+
+{# responsive: stack to single column on mobile, hide placeholder #}
+<style>
+    @media (max-width: 768px) {
+        div[style*="grid-template-columns:420px"] {
+            grid-template-columns: 1fr !important;
+        }
+        #floor-plan-placeholder {
+            display: none !important;
+        }
+        #floor-plan-column {
+            order: -1;
+        }
+    }
+</style>
+
+<script>
+    // restaurant hours passed from the view as JSON
+    // used to generate 5-minute time slots within open hours
+    const RESTAURANT_HOURS = {{ restaurant_hours_json|safe }};
+
+    const restaurantSelect = document.getElementById('id_restaurant');
+    const datetimeInput = document.getElementById('id_reservation_datetime');
+    const slotDateInput = document.getElementById('slot-date');
+    const slotTimeSelect = document.getElementById('slot-time');
+    const slotNoHoursMsg = document.getElementById('slot-no-hours-msg');
+    const slotDurationSelect = document.getElementById('slot-duration');
+
+    // set today as the minimum selectable date
+    (function() {
+        const today = new Date();
+        const yyyy = today.getFullYear();
+        const mm = String(today.getMonth() + 1).padStart(2, '0');
+        const dd = String(today.getDate()).padStart(2, '0');
+        if (slotDateInput) slotDateInput.min = yyyy + '-' + mm + '-' + dd;
+    })();
+
+    function buildTimeSlots() {
+        // generates 5-minute slots from opening time to 30 mins before closing
+        // requires restaurant to be selected first
+        if (!slotTimeSelect || !slotDateInput) return;
+
+        const restaurantPk = restaurantSelect ? restaurantSelect.value : '';
+        const hours = restaurantPk ? RESTAURANT_HOURS[restaurantPk] : null;
+        const selectedDate = slotDateInput.value;
+
+        slotTimeSelect.innerHTML = '';
+
+        if (!hours || !selectedDate) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = hours ? '-- Pick a date --' : '-- Select a restaurant first --';
+            slotTimeSelect.appendChild(opt);
+            slotTimeSelect.disabled = true;
+            syncHiddenDatetime();
+            return;
+        }
+
+        // parse opening and closing times
+        const [openH, openM] = hours.opening.split(':').map(Number);
+        const [closeH, closeM] = hours.closing.split(':').map(Number);
+
+        // last bookable slot is 30 minutes before closing
+        const openMins = openH * 60 + openM;
+        const closeMins = closeH * 60 + closeM - 30;
+
+        // filter out past slots if the selected date is today
+        const now = new Date();
+        const isToday = (function() {
+            const d = new Date(selectedDate + 'T00:00:00');
+            return d.getFullYear() === now.getFullYear() &&
+                   d.getMonth() === now.getMonth() &&
+                   d.getDate() === now.getDate();
+        })();
+        const nowMins = isToday ? (now.getHours() * 60 + now.getMinutes() + 5) : 0;
+
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = '-- Select a time --';
+        slotTimeSelect.appendChild(placeholder);
+
+        let hasSlots = false;
+        for (let m = openMins; m <= closeMins; m += 5) {
+            if (isToday && m < nowMins) continue;
+            const h = Math.floor(m / 60);
+            const min = m % 60;
+            const hh = String(h).padStart(2, '0');
+            const mm = String(min).padStart(2, '0');
+            const ampm = h < 12 ? 'AM' : 'PM';
+            const displayH = h % 12 === 0 ? 12 : h % 12;
+            const label = displayH + ':' + mm + ' ' + ampm;
+            const opt = document.createElement('option');
+            opt.value = hh + ':' + mm;
+            opt.textContent = label;
+            slotTimeSelect.appendChild(opt);
+            hasSlots = true;
+        }
+
+        slotTimeSelect.disabled = !hasSlots;
+        capDurationToClosingTime(); // re-evaluate cap whenever slots are rebuilt
+        syncHiddenDatetime();
+    }
+
+    function capDurationToClosingTime() {
+        // prevents the reservation end time from exceeding the restaurant's closing time
+        // called whenever the restaurant, date, or time slot changes
+        if (!slotDurationSelect || !slotTimeSelect || !restaurantSelect) return;
+
+        const restaurantPk = restaurantSelect.value;
+        const hours = restaurantPk ? RESTAURANT_HOURS[restaurantPk] : null;
+        const selectedTime = slotTimeSelect.value; // HH:MM
+
+        if (!hours || !selectedTime) return;
+
+        const [closeH, closeM] = hours.closing.split(':').map(Number);
+        const closingMins = closeH * 60 + closeM;
+
+        const [selH, selM] = selectedTime.split(':').map(Number);
+        const selectedMins = selH * 60 + selM;
+
+        // how many minutes are left before closing from the selected slot
+        const minsUntilClose = closingMins - selectedMins;
+
+        // disable duration options that would push the end time past closing
+        Array.from(slotDurationSelect.options).forEach(function(option) {
+            if (option.value === '') return;
+            const duration = parseInt(option.value);
+            option.disabled = duration > minsUntilClose;
+        });
+
+        // if the currently selected duration is now invalid, snap back to the highest valid one
+        const currentDuration = parseInt(slotDurationSelect.value);
+        if (currentDuration > minsUntilClose) {
+            // find the largest duration that still fits
+            let best = '';
+            Array.from(slotDurationSelect.options).forEach(function(option) {
+                if (option.value !== '' && !option.disabled) best = option.value;
+            });
+            slotDurationSelect.value = best;
+        }
+    }
+
+    function syncHiddenDatetime() {
+        // combines slot-date and slot-time into the hidden datetime-local field
+        // that the Django form validation reads on POST
+        if (!datetimeInput || !slotDateInput || !slotTimeSelect) return;
+        const date = slotDateInput.value;
+        const time = slotTimeSelect.value;
+        
+        if (date && time) {
+            datetimeInput.value = date + 'T' + time;
+        } else {
+            datetimeInput.value = '';
+        }
+        // making sure that the booking time doesn't exceed closing time
+        capDurationToClosingTime();
+        // trigger floor plan reload whenever the combined datetime changes
+        loadFloorPlan();
+    }
+
+    // rebuild slots when restaurant or date changes; sync + reload on time change
+    if (restaurantSelect) restaurantSelect.addEventListener('change', buildTimeSlots);
+    if (slotDateInput) {
+        slotDateInput.addEventListener('change', function() {
+            buildTimeSlots();
+        });
+    }
+    if (slotTimeSelect) slotTimeSelect.addEventListener('change', syncHiddenDatetime);
+    const partySizeInput = document.getElementById('id_party_size');
+    const floorPlanColumn = document.getElementById('floor-plan-column');
+    const floorPlanPlaceholder = document.getElementById('floor-plan-placeholder');
+    const floorPlanBody = document.getElementById('floor-plan-inline-body');
+    const tableHiddenInput = document.getElementById('id_table');
+    const selectedTableDisplay = document.getElementById('selected-table-display');
+    const selectedTableLabel = document.getElementById('selected-table-label');
+    const stepHint = document.getElementById('floor-plan-step-hint');
+    const floorPlanInstruction = document.getElementById('floor-plan-instruction');
+    const largePartyNotice = document.getElementById('large-party-notice');
+    const submitBtn = document.getElementById('submit-btn');
+
+    // tracks selected table IDs and seat count for multi-table large party bookings
+    let selectedTableIds = [];
+    let selectedSeats = 0;
+
+    function clearTableSelection() {
+        // reset selection state and clear the hidden field
+        selectedTableIds = [];
+        selectedSeats = 0;
+        if (tableHiddenInput) tableHiddenInput.value = '';
+        selectedTableDisplay.style.display = 'none';
+
+        // remove gold highlight from all tables in the grid
+        document.querySelectorAll('.floor-plan-table-readonly').forEach(function(t) {
+            t.style.outline = '';
+            t.style.outlineOffset = '';
+        });
+    }
+
+    function updateSelectionDisplay(partySize) {
+        // update the confirmation strip to show current selection state
+        if (selectedTableIds.length === 0) {
+            selectedTableDisplay.style.display = 'none';
+            return;
+        }
+
+        selectedTableDisplay.style.display = 'block';
+
+        if (partySize > 4) {
+            // large party mode: show how many seats selected vs how many needed
+            const remaining = partySize - selectedSeats;
+            if (remaining > 0) {
+                selectedTableLabel.textContent = selectedTableIds.length + ' table(s) selected, ' + selectedSeats + ' seats. Need ' + remaining + ' more seats.';
+                selectedTableLabel.style.color = 'var(--burnt-orange)';
+            } else {
+                selectedTableLabel.textContent = selectedTableIds.length + ' table(s) selected, ' + selectedSeats + ' seats. Ready to confirm.';
+                selectedTableLabel.style.color = 'var(--sage-dark)';
+            }
+        } else {
+            // single table mode: just show the label
+            selectedTableLabel.textContent = 'Table ' + selectedTableIds[0] + ' selected';
+            selectedTableLabel.style.color = 'var(--dark-text)';
+        }
+    }
+
+    function calcMinsUntil() {
+        // returns how many minutes until the selected reservation datetime
+        // returns Infinity if no datetime is set
+        if (!datetimeInput || !datetimeInput.value) return Infinity;
+        const reservationTime = new Date(datetimeInput.value);
+        const now = new Date();
+        return (reservationTime - now) / 1000 / 60;
+    }
+
+    function partyFitsTable(partySize, seats) {
+        // determines if a party of a given size is allowed at a table of a given seat count
+        // based on scope rules with time-based relaxation
+        const minsUntil = calcMinsUntil();
+        const within30 = minsUntil >= 0 && minsUntil <= 30;
+        const within45 = minsUntil >= 0 && minsUntil <= 45;
+
+        // within 30 mins any available table can be used
+        if (within30) return true;
+
+        if (seats === 4) return partySize <= 4;
+        if (seats === 6) return within45 ? partySize >= 4 && partySize <= 6 : partySize >= 5 && partySize <= 6;
+        if (seats === 8) return within45 ? partySize >= 5 && partySize <= 8 : partySize >= 7 && partySize <= 8;
+
+        // fallback for any non-standard table size
+        return partySize <= seats;
+    }
+
+    function updateStepHint() {
+        // updates the hint text based on which fields are still missing
+        if (!restaurantSelect || !datetimeInput || !partySizeInput) return;
+        const hasRestaurant = restaurantSelect.value !== '';
+        const hasDatetime = datetimeInput.value !== '';
+        const partySize = parseInt(partySizeInput.value) || 0;
+        const hasPartySize = partySize > 0;
+
+        if (!hasRestaurant) {
+            stepHint.textContent = 'Select a restaurant to get started';
+            stepHint.style.color = '#888';
+        } else if (!hasDatetime) {
+            stepHint.textContent = 'Now select a date and time for your reservation';
+            stepHint.style.color = '#888';
+        } else if (!hasPartySize) {
+            stepHint.textContent = 'Enter your party size to see which tables are available';
+            stepHint.style.color = 'var(--burnt-orange)';
+        } else if (partySize > 8 && partySize <= 20) {
+            stepHint.textContent = 'Select multiple tables on the right until you have enough seats for your party';
+            stepHint.style.color = 'var(--sage-green)';
+        } else if (partySize <= 8) {
+            stepHint.textContent = 'Click a green table on the right to select it';
+            stepHint.style.color = 'var(--sage-green)';
+        }
+    }
+
+    function loadFloorPlan() {
+        updateStepHint();
+
+        if (!restaurantSelect || !datetimeInput || !partySizeInput) return;
+        const restaurantPk = restaurantSelect.value;
+        const datetime = encodeURIComponent(datetimeInput.value);
+        const partySize = parseInt(partySizeInput.value) || 0;
+
+        // show large party notice and block the floor plan if party exceeds 20
+        if (partySize > 20) {
+            largePartyNotice.style.display = 'block';
+            submitBtn.disabled = true;
+            submitBtn.style.opacity = '0.5';
+            floorPlanColumn.style.display = 'none';
+            floorPlanPlaceholder.style.display = 'block';
+            return;
+        } else {
+            largePartyNotice.style.display = 'none';
+            submitBtn.disabled = false;
+            submitBtn.style.opacity = '1';
+        }
+
+        // all three fields must be filled before the floor plan loads
+        if (!restaurantPk || !datetimeInput.value || partySize < 1) {
+            floorPlanColumn.style.display = 'none';
+            floorPlanPlaceholder.style.display = 'block';
+            return;
+        }
+
+        // update floor plan header instruction based on party size
+        if (partySize > 8) {
+            floorPlanInstruction.textContent = 'Select multiple tables until you have enough seats';
+        } else {
+            floorPlanInstruction.textContent = 'Click a green table to select it';
+        }
+
+        // all three filled and party size is valid, hide placeholder and show floor plan
+        floorPlanPlaceholder.style.display = 'none';
+        floorPlanColumn.style.display = 'block';
+        floorPlanBody.innerHTML = '<p style="font-size:0.85rem; color:#888; padding:1rem 0;">Loading floor plan...</p>';
+
+        // clear any previous table selection whenever the floor plan reloads
+        clearTableSelection();
+
+        const duration = slotDurationSelect ? slotDurationSelect.value : '120';
+        fetch(`/restaurant/${restaurantPk}/layout/view/?datetime=${datetime}&duration=${duration}`)
+            .then(response => response.text())
+            .then(html => {
+                floorPlanBody.innerHTML = html;
+                wireUpTableClicks(partySize);
+            })
+            .catch(function(err) {
+                floorPlanBody.innerHTML = '<p style="font-size:0.85rem; color:#888; padding:1rem 0;">Floor plan not available for this restaurant.</p>';
+                console.error('Floor plan fetch failed:', err);
+            });
+    }
+
+    function wireUpTableClicks(partySize) {
+        // attaches click handlers to every table in the floor plan
+        // behaviour differs based on whether this is a normal party (1-8) or large party (9-20)
+        // allow multi-table combinations for any party that might not fit a single 4-seat table
+        const isLargeParty = partySize > 8;
+
+        document.querySelectorAll('.floor-plan-table-readonly').forEach(function(el) {
+            const seats = parseInt(el.dataset.seats);
+            const status = parseInt(el.dataset.status);
+            const tableId = el.dataset.tableId;
+            const label = el.dataset.label;
+            const unavailable = status !== 1;
+
+            if (isLargeParty) {
+                // large party mode: all available tables are selectable regardless of size
+                // customer picks multiple tables until combined seats >= party size
+                if (unavailable) {
+                    el.style.opacity = '0.35';
+                    el.style.cursor = 'not-allowed';
+                    el.addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        alert('This table is already reserved at the selected time.');
+                    });
+                } else {
+                    el.style.opacity = '1';
+                    el.style.cursor = 'pointer';
+                    el.addEventListener('click', function() {
+                        if (selectedTableIds.includes(tableId)) {
+                            // deselect this table and recalculate with updated junction loss
+                            selectedTableIds = selectedTableIds.filter(function(id) { return id !== tableId; });
+                            const junctionLossAfterRemoval = selectedTableIds.length > 1 ? (selectedTableIds.length - 1) * 2 : 0;
+                            selectedSeats = selectedTableIds.reduce(function(total, id) {
+                                const el = document.querySelector('[data-table-id="' + id + '"]');
+                                return total + (el ? parseInt(el.dataset.seats) : 0);
+                            }, 0) - junctionLossAfterRemoval;
+                            el.style.outline = '';
+                            el.style.outlineOffset = '';
+                        } else {
+                            // check if adding this table would overshoot the party size
+                            const remaining = partySize - selectedSeats;
+
+                            // block if already have enough seats
+                            if (remaining <= 0) {
+                                alert('You already have enough seats for your party. Deselect a table first if you want to change your selection.');
+                                return;
+                            }
+
+                            // block if adding this table would exceed the party size accounting for junction loss
+                            // junction loss: each additional table joined loses 2 seats at the seam
+                            const projectedSeats = selectedSeats + seats - (selectedTableIds.length > 0 ? 2 : 0);
+                            if (projectedSeats > partySize) {
+                                alert('Adding Table ' + label + ' (' + seats + ' seats) would give ' + projectedSeats + ' usable seats, exceeding your party size of ' + partySize + '. You need ' + remaining + ' more seat(s).');
+                                return;
+                            }
+
+                            // select this table, applying junction loss for every joined table after the first
+                            // each additional table loses 2 seats at the seam where tables meet
+                            selectedTableIds.push(tableId);
+                            const junctionLoss = (selectedTableIds.length - 1) * 2;
+                            selectedSeats = selectedTableIds.reduce(function(total, id, index) {
+                                const el = document.querySelector('[data-table-id="' + id + '"]');
+                                return total + (el ? parseInt(el.dataset.seats) : 0);
+                            }, 0) - junctionLoss;
+                            el.style.outline = '3px solid var(--gold)';
+                            el.style.outlineOffset = '2px';
+                        }
+
+                        // update hidden field with comma-separated table IDs
+                        if (tableHiddenInput) tableHiddenInput.value = selectedTableIds.join(',');
+                        updateSelectionDisplay(partySize);
+                    });
+                }
+            } else {
+                // normal party mode: single table selection with size-based greying
+                const fits = partyFitsTable(partySize, seats);
+
+                if (unavailable || !fits) {
+                    el.style.opacity = '0.35';
+                    el.style.cursor = 'not-allowed';
+                    el.addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        if (unavailable) {
+                            alert('This table is already reserved at the selected time. Please pick a green table.');
+                        } else if (seats < partySize) {
+                            alert('Table ' + label + ' only seats ' + seats + ' and cannot fit a party of ' + partySize + '. Please choose a larger table.');
+                        } else {
+                            const minsUntil = calcMinsUntil();
+                            const within45 = minsUntil >= 0 && minsUntil <= 45;
+                            if (within45) {
+                                alert('Table ' + label + ' (' + seats + ' seats) is not available for a party of ' + partySize + ' at this time.');
+                            } else {
+                                alert('Table ' + label + ' seats ' + seats + '. For a party of ' + partySize + ' please choose a more appropriate table.');
+                            }
+                        }
+                    });
+                } else {
+                    el.style.opacity = '1';
+                    el.style.cursor = 'pointer';
+                    el.addEventListener('click', function() {
+                        // set the hidden table field and update confirmation strip
+                        selectedTableIds = [tableId];
+                        selectedSeats = seats;
+                        if (tableHiddenInput) tableHiddenInput.value = tableId;
+
+                        // clear previous gold outline then highlight this table
+                        document.querySelectorAll('.floor-plan-table-readonly').forEach(function(t) {
+                            t.style.outline = '';
+                            t.style.outlineOffset = '';
+                        });
+                        el.style.outline = '3px solid var(--gold)';
+                        el.style.outlineOffset = '2px';
+
+                        updateSelectionDisplay(partySize);
+                    });
+                }
+            }
+        });
+    }
+
+    // reload floor plan and update hint whenever any of the three trigger fields change
+    // note: restaurantSelect change also triggers buildTimeSlots (defined above) which calls loadFloorPlan
+    // datetimeInput listener removed: syncHiddenDatetime() calls loadFloorPlan() directly
+    if (restaurantSelect) restaurantSelect.addEventListener('change', loadFloorPlan);
+    if (partySizeInput) partySizeInput.addEventListener('change', loadFloorPlan);
+    if (slotDurationSelect) slotDurationSelect.addEventListener('change', loadFloorPlan);
+
+    // fire on page load so the grid reappears after a failed form submission
+    // also runs the hint so the first instruction is visible immediately
+
+    // if the form was submitted with errors, the hidden datetime field may already have a value
+    // re-populate the visible date and time inputs from it so the user sees what they entered
+    (function() {
+        const existingVal = datetimeInput ? datetimeInput.value : '';
+        if (existingVal && slotDateInput && slotTimeSelect) {
+            // value is in format YYYY-MM-DDTHH:MM
+            const parts = existingVal.split('T');
+            if (parts.length === 2) {
+                slotDateInput.value = parts[0];
+                // build slots first so the right option exists, then select it
+                buildTimeSlots();
+                slotTimeSelect.value = parts[1].substring(0, 5);
+                
+                // NEW: Force sync to update the hidden field and load the floor plan
+                syncHiddenDatetime();
+            }
+        } else {
+            // MOVED: these were globally erasing the restored data at the bottom of the script
+            // Now they only run on a fresh page load where there are no form errors
+            buildTimeSlots();
+            loadFloorPlan();
+        }
+    })();
+
+    {% if customer %}
+    // pre-fill hidden guest fields on page load with the logged in customer data
+    // the visible inputs above sync to these on every keystroke so POST validation passes
+    document.addEventListener('DOMContentLoaded', function() {
+        const nameField = document.getElementById('id_guest_name');
+        const emailField = document.getElementById('id_guest_email');
+        const phoneField = document.getElementById('id_guest_phone_number');
+        if (nameField) nameField.value = '{{ customer.user.first_name }} {{ customer.user.last_name }}';
+        if (emailField) emailField.value = '{{ customer.user.email }}';
+        if (phoneField) phoneField.value = '{{ customer.phone_number }}';
+    });
+    {% endif %}
+</script>
+
+{% endblock %}
